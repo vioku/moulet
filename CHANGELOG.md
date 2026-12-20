@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-20
+
+### Fixed
+
+- DWM rounded corners and border are no longer applied to tiny helper
+  windows (0x0 windows created by winit/tray left a border dot at the
+  top-left of the screen)
+
 ## [0.1.0] - 2026-12-20
 
 ### Added
@@ -33,5 +41,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dragging a slider no longer rewrites the config file on every pointer
   event: changes are pushed to the hook live and persisted debounced
 
-[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/vioku/moulet/releases/tag/v0.1.1
 [0.1.0]: https://github.com/vioku/moulet/releases/tag/v0.1.0
