@@ -1,0 +1,429 @@
+import { Theme } from "../theme.slint";
+
+// One structured row in the Live Test / Event Log table.
+export struct LogRow {
+    time: string,
+    channel: string,
+    event: string,
+    suppressed: bool,
+}
+
+component VerdictBadge inherits Rectangle {
+    in property <string> text;
+    in property <bool> suppressed;
+
+    height: 22px;
+    border-radius: 4px;
+    background: root.suppressed ? Theme.danger-soft : Theme.accent-soft;
+    border-width: 1px;
+    border-color: root.suppressed ? Theme.danger-border : Theme.accent-border;
+
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        alignment: center;
+
+        Text {
+            text: root.text;
+            color: root.suppressed ? Theme.danger : Theme.accent;
+            font-size: 10px;
+            font-weight: 700;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+    }
+}
+
+// Responsive LIVE TEST + scrollable Event Log section (Compact & Expanded).
+export component LiveTestPane inherits VerticalLayout {
+    in property <bool> expanded: true;
+    in property <bool> has-counts: false;
+    in property <string> last-delta: "--";
+    in property <string> last-verdict: "";
+    in property <string> last-detail: "Click or scroll to test";
+    in property <bool> last-suppressed: false;
+    in property <[LogRow]> entries: [];
+    callback clear-log;
+    callback reset-counts;
+
+    spacing: 8px;
+
+    // Section header
+    HorizontalLayout {
+        alignment: space-between;
+
+        Text {
+            text: "LIVE TEST";
+            color: Theme.text-muted;
+            font-size: 10px;
+            font-weight: 700;
+            letter-spacing: 0.6px;
+            vertical-alignment: center;
+        }
+
+        HorizontalLayout {
+            spacing: 10px;
+
+            if !root.expanded && root.has-counts : Rectangle {
+                height: 18px;
+                background: transparent;
+
+                Text {
+                    text: "Reset counts";
+                    color: rst-cmp-ta.has-hover ? Theme.text : Theme.text-muted;
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                }
+
+                rst-cmp-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.reset-counts(); }
+                }
+            }
+
+            if root.entries.length > 0 : Rectangle {
+                height: 18px;
+                background: transparent;
+
+                Text {
+                    text: "Clear";
+                    color: clr-ta.has-hover ? Theme.text : Theme.text-muted;
+                    font-size: 10.5px;
+                    vertical-alignment: center;
+                }
+
+                clr-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.clear-log(); }
+                }
+            }
+        }
+    }
+
+    // EXPANDED: Side-by-side Click/Scroll Pad + Structured Scrollable Event Table
+    if root.expanded : HorizontalLayout {
+        spacing: 12px;
+        vertical-stretch: 1;
+
+        // Left: Click / Scroll Pad
+        Rectangle {
+            horizontal-stretch: 45;
+            min-height: 136px;
+            border-radius: Theme.radius;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            VerticalLayout {
+                padding: 10px;
+                spacing: 8px;
+
+                Text {
+                    text: "Click / Scroll Pad";
+                    color: Theme.text-secondary;
+                    font-size: 11px;
+                }
+
+                Rectangle {
+                    vertical-stretch: 1;
+                    border-radius: Theme.radius-sm;
+                    background: Theme.surface-inset;
+                    border-width: 1px;
+                    border-color: root.last-verdict == ""
+                        ? Theme.border
+                        : (root.last-suppressed ? Theme.danger-border : Theme.accent-border);
+
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 6px;
+                        padding: 8px;
+
+                        HorizontalLayout {
+                            alignment: center;
+                            spacing: 4px;
+
+                            Text {
+                                text: "Last:";
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: root.last-delta;
+                                color: Theme.text;
+                                font-size: 12px;
+                                font-weight: 700;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        if root.last-verdict != "" : HorizontalLayout {
+                            alignment: center;
+                            VerdictBadge {
+                                text: root.last-verdict;
+                                suppressed: root.last-suppressed;
+                            }
+                        }
+
+                        Text {
+                            text: root.last-detail;
+                            color: Theme.text-muted;
+                            font-size: 10.5px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right: Bounded Scrollable Event Table
+        Rectangle {
+            horizontal-stretch: 55;
+            height: 136px;
+            border-radius: Theme.radius;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            VerticalLayout {
+                spacing: 0px;
+
+                // Table header
+                Rectangle {
+                    height: 24px;
+                    background: Theme.surface-elevated;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        spacing: 6px;
+
+                        Text { text: "TIME"; width: 46px; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "CHANNEL"; width: 52px; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                        Text { text: "EVENT"; horizontal-stretch: 1; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                    }
+
+                    Rectangle {
+                        y: parent.height - 1px;
+                        width: parent.width;
+                        height: 1px;
+                        background: Theme.border;
+                    }
+                }
+
+                // Scrollable rows viewport
+                Rectangle {
+                    vertical-stretch: 1;
+                    clip: true;
+
+                    exp-scroll := Flickable {
+                        width: 100%;
+                        height: 100%;
+                        content-width: self.width;
+                        content-height: exp-list.preferred-height;
+
+                        exp-list := VerticalLayout {
+                            spacing: 0px;
+
+                            for row in root.entries : Rectangle {
+                                height: 24px;
+                                background: transparent;
+
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 12px;
+                                    spacing: 6px;
+
+                                    Text {
+                                        text: row.time;
+                                        width: 46px;
+                                        color: row.suppressed ? Theme.danger : Theme.text-muted;
+                                        font-size: 11px;
+                                        font-family: "Consolas";
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: row.channel;
+                                        width: 52px;
+                                        color: Theme.text-secondary;
+                                        font-size: 11px;
+                                        font-family: "Consolas";
+                                        vertical-alignment: center;
+                                    }
+
+                                    Text {
+                                        text: row.event;
+                                        horizontal-stretch: 1;
+                                        color: row.suppressed ? Theme.text : Theme.text-muted;
+                                        font-size: 11px;
+                                        overflow: elide;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                Rectangle {
+                                    y: parent.height - 1px;
+                                    width: parent.width;
+                                    height: 1px;
+                                    background: Theme.border;
+                                    opacity: 0.55;
+                                }
+                            }
+                        }
+                    }
+
+                    if root.entries.length == 0 : Text {
+                        text: "Waiting for mouse events…";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+
+                    if root.entries.length > 0 && exp-scroll.content-height > exp-scroll.height : Rectangle {
+                        x: parent.width - 5px;
+                        y: 3px + (parent.height - 6px - self.height) * (-exp-scroll.content-y / Math.max(1px, exp-scroll.content-height - exp-scroll.height));
+                        width: 3px;
+                        height: Math.max(18px, (parent.height - 6px) * (exp-scroll.height / Math.max(1px, exp-scroll.content-height)));
+                        border-radius: 1.5px;
+                        background: Theme.border-strong;
+                    }
+                }
+            }
+        }
+    }
+
+    // COMPACT: Single Click/Scroll Pad bar + Bounded Scrollable Event List
+    if !root.expanded : VerticalLayout {
+        spacing: 8px;
+        vertical-stretch: 1;
+
+        Rectangle {
+            height: 36px;
+            border-radius: Theme.radius-sm;
+            background: Theme.surface;
+            border-width: 1px;
+            border-color: Theme.border;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 8px;
+                alignment: space-between;
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    Text {
+                        text: "Click / Scroll Pad · Last:";
+                        color: Theme.text-secondary;
+                        font-size: 11.5px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: root.last-delta;
+                        color: Theme.text;
+                        font-size: 11.5px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                }
+
+                if root.last-verdict != "" : VerticalLayout {
+                    alignment: center;
+                    VerdictBadge {
+                        text: root.last-verdict;
+                        suppressed: root.last-suppressed;
+                    }
+                }
+            }
+        }
+
+        // Fixed-height scrollable compact log list
+        Rectangle {
+            height: 106px;
+            border-radius: Theme.radius-sm;
+            background: Theme.surface-inset;
+            border-width: 1px;
+            border-color: Theme.border;
+            clip: true;
+
+            cmp-scroll := Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: cmp-list.preferred-height;
+
+                cmp-list := VerticalLayout {
+                    spacing: 0px;
+
+                    for row in root.entries : Rectangle {
+                        height: 24px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 10px;
+
+                            Text {
+                                text: row.time;
+                                width: 42px;
+                                color: row.suppressed ? Theme.danger : Theme.text-muted;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: row.channel;
+                                width: 22px;
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: row.event;
+                                horizontal-stretch: 1;
+                                color: row.suppressed ? Theme.text : Theme.text-muted;
+                                font-size: 11px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: parent.width;
+                            height: 1px;
+                            background: Theme.border;
+                            opacity: 0.55;
+                        }
+                    }
+                }
+            }
+
+            if root.entries.length == 0 : Text {
+                text: "Waiting for mouse events…";
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.entries.length > 0 && cmp-scroll.content-height > cmp-scroll.height : Rectangle {
+                x: parent.width - 5px;
+                y: 3px + (parent.height - 6px - self.height) * (-cmp-scroll.content-y / Math.max(1px, cmp-scroll.content-height - cmp-scroll.height));
+                width: 3px;
+                height: Math.max(18px, (parent.height - 6px) * (cmp-scroll.height / Math.max(1px, cmp-scroll.content-height)));
+                border-radius: 1.5px;
+                background: Theme.border-strong;
+            }
+        }
+    }
+}

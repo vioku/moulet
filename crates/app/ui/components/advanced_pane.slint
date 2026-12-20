@@ -1,0 +1,238 @@
+import { Theme } from "../theme.slint";
+import { ToggleSwitch } from "toggle_switch.slint";
+import { SliderRow } from "slider_row.slint";
+
+component SettingRow inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> subtitle: "";
+    in-out property <bool> checked;
+    callback toggled(bool);
+
+    spacing: 12px;
+
+    VerticalLayout {
+        horizontal-stretch: 1;
+        spacing: 2px;
+
+        Text {
+            text: root.title;
+            color: Theme.text;
+            font-size: 12.5px;
+        }
+
+        if root.subtitle != "" : Text {
+            text: root.subtitle;
+            color: Theme.text-muted;
+            font-size: 10.5px;
+            wrap: word-wrap;
+        }
+    }
+
+    VerticalLayout {
+        alignment: center;
+        ToggleSwitch {
+            checked <=> root.checked;
+            toggled(v) => { root.toggled(v); }
+        }
+    }
+}
+
+// Scrollable Advanced Settings panel (Drag fix, Min delay, RDP, Autostart, Ignored Devices).
+export component AdvancedPane inherits Flickable {
+    in-out property <bool> drag-fix-enabled: false;
+    in-out property <int> drag-start-ms: 1000;
+    in-out property <int> drag-release-ms: 150;
+    in-out property <bool> min-delay-enabled: false;
+    in-out property <int> min-delay-ms: 0;
+    in-out property <bool> bypass-rdp: false;
+    in-out property <bool> start-with-windows: false;
+    in-out property <string> last-active-device: "";
+    in-out property <[string]> ignored-devices: [];
+
+    callback set-drag-fix-enabled(bool);
+    callback set-drag-start(int);
+    callback set-drag-release(int);
+    callback set-min-delay-enabled(bool);
+    callback set-min-delay(int);
+    callback set-bypass-rdp(bool);
+    callback set-start-with-windows(bool);
+    callback ignore-last-device;
+    callback remove-ignored-device(int);
+
+    content-width: self.width;
+    content-height: inner.preferred-height;
+
+    inner := VerticalLayout {
+        padding: 16px;
+        spacing: 14px;
+
+        SettingRow {
+            title: "Drag-and-drop fix (experimental)";
+            subtitle: "Holds left-button drags steady against micro-releases";
+            checked <=> root.drag-fix-enabled;
+            toggled(v) => { root.set-drag-fix-enabled(v); }
+        }
+
+        if root.drag-fix-enabled : VerticalLayout {
+            spacing: 10px;
+
+            SliderRow {
+                show-header: true;
+                show-stepper: false;
+                show-ticks: false;
+                label: "Drag start hold time";
+                min-value: 0;
+                max-value: 2000;
+                value <=> root.drag-start-ms;
+                changed(v) => { root.set-drag-start(v); }
+            }
+
+            SliderRow {
+                show-header: true;
+                show-stepper: false;
+                show-ticks: false;
+                label: "Drag release quiet time";
+                min-value: 0;
+                max-value: 500;
+                value <=> root.drag-release-ms;
+                changed(v) => { root.set-drag-release(v); }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        SettingRow {
+            title: "Min delay passthrough";
+            subtitle: "Allow clicks at or below this gap (touch/special devices)";
+            checked <=> root.min-delay-enabled;
+            toggled(v) => { root.set-min-delay-enabled(v); }
+        }
+
+        if root.min-delay-enabled : SliderRow {
+            show-header: true;
+            show-stepper: false;
+            show-ticks: false;
+            label: "Min delay";
+            min-value: 0;
+            max-value: 200;
+            value <=> root.min-delay-ms;
+            changed(v) => { root.set-min-delay(v); }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        SettingRow {
+            title: "Bypass in Remote Desktop sessions";
+            checked <=> root.bypass-rdp;
+            toggled(v) => { root.set-bypass-rdp(v); }
+        }
+
+        SettingRow {
+            title: "Start with Windows";
+            subtitle: "Launches silently in the system tray at login";
+            checked <=> root.start-with-windows;
+            toggled(v) => { root.set-start-with-windows(v); }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // Ignored devices
+        VerticalLayout {
+            spacing: 8px;
+
+            HorizontalLayout {
+                alignment: space-between;
+
+                Text {
+                    text: "Ignored Mouse Devices";
+                    color: Theme.text;
+                    font-size: 12.5px;
+                    vertical-alignment: center;
+                }
+
+                Rectangle {
+                    height: 24px;
+                    border-radius: 5px;
+                    background: ign-ta.has-hover ? Theme.surface-hover : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: Theme.border-strong;
+                    opacity: root.last-active-device != "" ? 1.0 : 0.4;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        Text {
+                            text: "Ignore last active";
+                            color: Theme.text-secondary;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    ign-ta := TouchArea {
+                        enabled: root.last-active-device != "";
+                        mouse-cursor: pointer;
+                        clicked => { root.ignore-last-device(); }
+                    }
+                }
+            }
+
+            if root.ignored-devices.length == 0 : Text {
+                text: "None (touchpads are automatically bypassed)";
+                color: Theme.text-muted;
+                font-size: 11px;
+            }
+
+            for dev[idx] in root.ignored-devices : Rectangle {
+                height: 26px;
+                border-radius: 5px;
+                background: Theme.surface-inset;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 8px;
+
+                    Text {
+                        text: dev;
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                        font-family: "Consolas";
+                        overflow: elide;
+                        vertical-alignment: center;
+                        horizontal-stretch: 1;
+                    }
+
+                    Rectangle {
+                        width: 20px;
+                        height: 18px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: 4px;
+                        background: Theme.danger-soft;
+
+                        Path {
+                            width: 8px;
+                            height: 8px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            viewbox-width: 10;
+                            viewbox-height: 10;
+                            stroke: Theme.danger;
+                            stroke-width: 1.5px;
+                            stroke-line-cap: round;
+                            commands: "M 2 2 L 8 8 M 8 2 L 2 8";
+                        }
+
+                        TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => { root.remove-ignored-device(idx); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

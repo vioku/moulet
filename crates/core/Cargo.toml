@@ -1,0 +1,15 @@
+[package]
+name = "moulet-core"
+description = "Pure double-click filtering logic for Moulet (no Win32, no UI)."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[lints]
+workspace = true

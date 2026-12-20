@@ -1,0 +1,679 @@
+import { Theme } from "theme.slint";
+import { TitleBar } from "components/title_bar.slint";
+import { ToggleSwitch } from "components/toggle_switch.slint";
+import { SliderRow } from "components/slider_row.slint";
+import { LiveTestPane, LogRow } from "components/live_test_pane.slint";
+import { AdvancedPane } from "components/advanced_pane.slint";
+
+export { MouletTray } from "tray.slint";
+export { LogRow }
+
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <int> count: 0;
+    in property <bool> selected: false;
+    in property <bool> active: false;
+    callback clicked;
+
+    height: 34px;
+    background: root.selected ? Theme.surface-elevated : (ta.has-hover ? Theme.surface : transparent);
+
+    // Emerald left accent bar when selected
+    if root.selected : Rectangle {
+        x: 0px;
+        y: 0px;
+        width: 2.5px;
+        height: parent.height;
+        background: Theme.accent;
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        alignment: space-between;
+
+        HorizontalLayout {
+            spacing: 7px;
+
+            Text {
+                text: root.label;
+                color: root.selected ? Theme.text : (ta.has-hover ? Theme.text-secondary : Theme.text-muted);
+                font-size: 12.5px;
+                font-weight: root.selected ? 600 : 400;
+                vertical-alignment: center;
+            }
+
+            if root.active && !root.selected : VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 5px;
+                    height: 5px;
+                    border-radius: 2.5px;
+                    background: Theme.accent;
+                    opacity: 0.75;
+                }
+            }
+        }
+
+        Text {
+            text: root.count;
+            color: root.count > 0 ? Theme.text-secondary : Theme.text-muted;
+            font-size: 11.5px;
+            font-family: "Consolas";
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+component CompactTab inherits Rectangle {
+    in property <string> label;
+    in property <int> count: 0;
+    in property <bool> selected: false;
+    callback clicked;
+
+    height: 34px;
+    background: ta.has-hover && !root.selected ? Theme.surface : transparent;
+
+    HorizontalLayout {
+        alignment: center;
+        padding-left: 6px;
+        padding-right: 6px;
+
+        Text {
+            text: root.count > 0 ? (root.label + " · " + root.count) : root.label;
+            color: root.selected ? Theme.text : (ta.has-hover ? Theme.text-secondary : Theme.text-muted);
+            font-size: 11.5px;
+            font-weight: root.selected ? 700 : 400;
+            vertical-alignment: center;
+        }
+    }
+
+    if root.selected : Rectangle {
+        x: 4px;
+        y: parent.height - 2px;
+        width: parent.width - 8px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MainWindow inherits Window {
+    title: "Moulet";
+    icon: @image-url("../assets/tray-icon.png");
+    no-frame: true;
+    background: Theme.background;
+    default-font-family: "Segoe UI";
+
+    preferred-width: 740px;
+    preferred-height: 452px;
+    min-width: 370px;
+    min-height: 420px;
+
+    // Toggled cleanly from Rust between Compact (380px) and Expanded (740px)
+    in-out property <bool> is-expanded: true;
+    // Set to true on Windows 11 where DWM draws native rounded corners & border
+    in-out property <bool> dwm-rounded: false;
+
+    // Header & status
+    in-out property <string> app-version: "0.1.0";
+    in-out property <string> hook-status: "Active";
+    in-out property <string> footer-status: "Low-level hook active";
+    in-out property <bool> hook-available: true;
+    in-out property <bool> paused: false;
+
+    // Navigation & channel state (0=Left, 1=Right, 2=Middle, 3=X1, 4=X2, 5=Wheel)
+    in-out property <bool> show-advanced: false;
+    in-out property <int> selected-input: 0;
+    in-out property <string> selected-channel-title: "LEFT BUTTON";
+    in-out property <bool> selected-enabled: true;
+    in-out property <int> selected-threshold: 50;
+
+    in-out property <bool> left-active: true;
+    in-out property <bool> right-active: false;
+    in-out property <bool> middle-active: false;
+    in-out property <bool> x1-active: false;
+    in-out property <bool> x2-active: false;
+    in-out property <bool> wheel-active: false;
+
+    in-out property <int> left-count: 0;
+    in-out property <int> right-count: 0;
+    in-out property <int> middle-count: 0;
+    in-out property <int> x1-count: 0;
+    in-out property <int> x2-count: 0;
+    in-out property <int> wheel-count: 0;
+    property <bool> has-any-count: (root.left-count + root.right-count + root.middle-count + root.x1-count + root.x2-count + root.wheel-count) > 0;
+
+    // Advanced settings
+    in-out property <bool> drag-fix-enabled: false;
+    in-out property <int> drag-start-ms: 1000;
+    in-out property <int> drag-release-ms: 150;
+    in-out property <bool> min-delay-enabled: false;
+    in-out property <int> min-delay-ms: 0;
+    in-out property <bool> bypass-rdp: false;
+    in-out property <bool> start-with-windows: false;
+    in-out property <string> last-active-device: "";
+    in-out property <[string]> ignored-devices: [];
+
+    // Live test & event log
+    in-out property <string> last-test-delta: "--";
+    in-out property <string> last-test-verdict: "";
+    in-out property <string> last-test-detail: "Click or scroll to test";
+    in-out property <bool> last-test-suppressed: false;
+    in-out property <[LogRow]> log-entries: [];
+
+    // Window chrome callbacks
+    callback drag-window(length, length);
+    callback toggle-expand-mode(bool);
+    callback minimize-window;
+    callback close-window;
+
+    // App callbacks
+    callback toggle-pause;
+    callback select-input(int);
+    callback set-selected-enabled(bool);
+    callback set-selected-threshold(int);
+    callback set-drag-fix-enabled(bool);
+    callback set-drag-start(int);
+    callback set-drag-release(int);
+    callback set-min-delay-enabled(bool);
+    callback set-min-delay(int);
+    callback set-bypass-rdp(bool);
+    callback set-start-with-windows(bool);
+    callback ignore-last-device;
+    callback remove-ignored-device(int);
+    callback clear-log;
+    callback reset-counts;
+
+    // Outer shell: on Windows 11 DWM handles the exact rounded clip & border;
+    // on Windows 10 we draw a crisp 1px square border.
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.background;
+        border-width: root.dwm-rounded ? 0px : 1px;
+        border-color: Theme.border-strong;
+
+        VerticalLayout {
+            padding: root.dwm-rounded ? 0px : 1px;
+            spacing: 0px;
+
+            // Seamless TitleBar
+            TitleBar {
+                status-text: root.hook-status;
+                hook-available: root.hook-available;
+                paused: root.paused;
+                expanded: root.is-expanded;
+                drag-window(dx, dy) => { root.drag-window(dx, dy); }
+                toggle-pause => { root.toggle-pause(); }
+                toggle-expand => { root.toggle-expand-mode(!root.is-expanded); }
+                minimize-window => { root.minimize-window(); }
+                close-window => { root.close-window(); }
+            }
+
+            // COMPACT MODE: Horizontal Channel Tab Bar
+            if !root.is-expanded : Rectangle {
+                height: 35px;
+                background: Theme.background;
+
+                HorizontalLayout {
+                    padding-left: 6px;
+                    padding-right: 6px;
+                    spacing: 2px;
+
+                    CompactTab {
+                        label: "L";
+                        count: root.left-count;
+                        selected: !root.show-advanced && root.selected-input == 0;
+                        clicked => { root.show-advanced = false; root.select-input(0); }
+                    }
+                    CompactTab {
+                        label: "R";
+                        count: root.right-count;
+                        selected: !root.show-advanced && root.selected-input == 1;
+                        clicked => { root.show-advanced = false; root.select-input(1); }
+                    }
+                    CompactTab {
+                        label: "M";
+                        count: root.middle-count;
+                        selected: !root.show-advanced && root.selected-input == 2;
+                        clicked => { root.show-advanced = false; root.select-input(2); }
+                    }
+                    CompactTab {
+                        label: "X1";
+                        count: root.x1-count;
+                        selected: !root.show-advanced && root.selected-input == 3;
+                        clicked => { root.show-advanced = false; root.select-input(3); }
+                    }
+                    CompactTab {
+                        label: "X2";
+                        count: root.x2-count;
+                        selected: !root.show-advanced && root.selected-input == 4;
+                        clicked => { root.show-advanced = false; root.select-input(4); }
+                    }
+                    CompactTab {
+                        label: "Wheel";
+                        count: root.wheel-count;
+                        selected: !root.show-advanced && root.selected-input == 5;
+                        clicked => { root.show-advanced = false; root.select-input(5); }
+                    }
+                    CompactTab {
+                        label: "Adv";
+                        count: 0;
+                        selected: root.show-advanced;
+                        clicked => { root.show-advanced = true; }
+                    }
+                }
+
+                Rectangle {
+                    y: parent.height - 1px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+            }
+
+            // MAIN CONTENT AREA (Sidebar + Right Pane in Expanded; Single Pane in Compact)
+            HorizontalLayout {
+                vertical-stretch: 1;
+                spacing: 0px;
+
+                // EXPANDED MODE: Left Sidebar
+                if root.is-expanded : Rectangle {
+                    width: 172px;
+                    background: Theme.sidebar;
+
+                    VerticalLayout {
+                        spacing: 0px;
+
+                        Rectangle {
+                            height: 36px;
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "CHANNELS";
+                                    color: Theme.text-muted;
+                                    font-size: 10px;
+                                    font-weight: 700;
+                                    letter-spacing: 0.7px;
+                                    vertical-alignment: center;
+                                }
+
+                                if root.has-any-count : VerticalLayout {
+                                    alignment: center;
+                                    Rectangle {
+                                        height: 18px;
+                                        background: transparent;
+
+                                        Text {
+                                            text: "Reset";
+                                            color: rst-ta.has-hover ? Theme.text : Theme.text-muted;
+                                            font-size: 10px;
+                                            vertical-alignment: center;
+                                        }
+
+                                        rst-ta := TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => { root.reset-counts(); }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        SidebarItem {
+                            label: "Left";
+                            count: root.left-count;
+                            active: root.left-active;
+                            selected: !root.show-advanced && root.selected-input == 0;
+                            clicked => { root.show-advanced = false; root.select-input(0); }
+                        }
+                        SidebarItem {
+                            label: "Right";
+                            count: root.right-count;
+                            active: root.right-active;
+                            selected: !root.show-advanced && root.selected-input == 1;
+                            clicked => { root.show-advanced = false; root.select-input(1); }
+                        }
+                        SidebarItem {
+                            label: "Middle";
+                            count: root.middle-count;
+                            active: root.middle-active;
+                            selected: !root.show-advanced && root.selected-input == 2;
+                            clicked => { root.show-advanced = false; root.select-input(2); }
+                        }
+                        SidebarItem {
+                            label: "X1";
+                            count: root.x1-count;
+                            active: root.x1-active;
+                            selected: !root.show-advanced && root.selected-input == 3;
+                            clicked => { root.show-advanced = false; root.select-input(3); }
+                        }
+                        SidebarItem {
+                            label: "X2";
+                            count: root.x2-count;
+                            active: root.x2-active;
+                            selected: !root.show-advanced && root.selected-input == 4;
+                            clicked => { root.show-advanced = false; root.select-input(4); }
+                        }
+                        SidebarItem {
+                            label: "Wheel";
+                            count: root.wheel-count;
+                            active: root.wheel-active;
+                            selected: !root.show-advanced && root.selected-input == 5;
+                            clicked => { root.show-advanced = false; root.select-input(5); }
+                        }
+
+                        Rectangle { vertical-stretch: 1; }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        // Advanced entry at bottom of sidebar
+                        Rectangle {
+                            height: 38px;
+                            background: root.show-advanced ? Theme.surface-elevated : (adv-ta.has-hover ? Theme.surface : transparent);
+
+                            if root.show-advanced : Rectangle {
+                                x: 0px;
+                                y: 0px;
+                                width: 2.5px;
+                                height: parent.height;
+                                background: Theme.accent;
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                alignment: space-between;
+
+                                Text {
+                                    text: "Advanced";
+                                    color: root.show-advanced ? Theme.text : (adv-ta.has-hover ? Theme.text-secondary : Theme.text-muted);
+                                    font-size: 12.5px;
+                                    font-weight: root.show-advanced ? 600 : 400;
+                                    vertical-alignment: center;
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    Path {
+                                        width: 10px;
+                                        height: 10px;
+                                        viewbox-width: 10;
+                                        viewbox-height: 10;
+                                        stroke: Theme.text-muted;
+                                        stroke-width: 1.4px;
+                                        stroke-line-cap: round;
+                                        stroke-line-join: round;
+                                        commands: "M 3.5 2 L 6.8 5 L 3.5 8";
+                                    }
+                                }
+                            }
+
+                            adv-ta := TouchArea {
+                                mouse-cursor: pointer;
+                                clicked => { root.show-advanced = !root.show-advanced; }
+                            }
+                        }
+                    }
+
+                    // Right sidebar hairline
+                    Rectangle {
+                        x: parent.width - 1px;
+                        y: 0px;
+                        width: 1px;
+                        height: parent.height;
+                        background: Theme.border;
+                    }
+                }
+
+                // RIGHT / MAIN PANE
+                Rectangle {
+                    horizontal-stretch: 1;
+                    background: Theme.background;
+
+                    // CHANNEL SETTINGS + LIVE TEST VIEW
+                    if !root.show-advanced : VerticalLayout {
+                        spacing: 0px;
+
+                        // Expanded channel header strip (• LEFT BUTTON ... [ON])
+                        if root.is-expanded : Rectangle {
+                            height: 44px;
+                            background: Theme.background;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 6px;
+                                            height: 6px;
+                                            border-radius: 3px;
+                                            background: root.selected-enabled ? Theme.accent : Theme.text-muted;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: root.selected-channel-title;
+                                        color: Theme.text;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.6px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                VerticalLayout {
+                                    alignment: center;
+                                    ToggleSwitch {
+                                        checked <=> root.selected-enabled;
+                                        toggled(v) => { root.set-selected-enabled(v); }
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                y: parent.height - 1px;
+                                width: parent.width;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                        }
+
+                        // Threshold Hero + Stepped Slider
+                        VerticalLayout {
+                            padding-left: root.is-expanded ? 18px : 14px;
+                            padding-right: root.is-expanded ? 18px : 14px;
+                            padding-top: root.is-expanded ? 16px : 14px;
+                            padding-bottom: 14px;
+                            spacing: 12px;
+
+                            HorizontalLayout {
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    spacing: 2px;
+
+                                    Text {
+                                        text: root.selected-enabled ? (root.selected-threshold + " ms") : "OFF";
+                                        color: root.selected-enabled ? Theme.text : Theme.text-muted;
+                                        font-size: 24px;
+                                        font-weight: 700;
+                                    }
+
+                                    Text {
+                                        text: root.selected-input == 5
+                                            ? "Reverse-scroll jitter threshold"
+                                            : "Minimum interval between clicks";
+                                        color: Theme.text-muted;
+                                        font-size: 11px;
+                                    }
+                                }
+
+                                if !root.is-expanded : VerticalLayout {
+                                    alignment: center;
+                                    ToggleSwitch {
+                                        checked <=> root.selected-enabled;
+                                        toggled(v) => { root.set-selected-enabled(v); }
+                                    }
+                                }
+                            }
+
+                            SliderRow {
+                                min-value: 0;
+                                max-value: 200;
+                                step: 1;
+                                value <=> root.selected-threshold;
+                                enabled: root.selected-enabled;
+                                changed(v) => { root.set-selected-threshold(v); }
+                            }
+                        }
+
+                        Rectangle { height: 1px; background: Theme.border; }
+
+                        // Live Test + Scrollable Log Section
+                        VerticalLayout {
+                            vertical-stretch: 1;
+                            padding-left: root.is-expanded ? 18px : 14px;
+                            padding-right: root.is-expanded ? 18px : 14px;
+                            padding-top: 12px;
+                            padding-bottom: 12px;
+
+                            LiveTestPane {
+                                expanded: root.is-expanded;
+                                has-counts: root.has-any-count;
+                                last-delta: root.last-test-delta;
+                                last-verdict: root.last-test-verdict;
+                                last-detail: root.last-test-detail;
+                                last-suppressed: root.last-test-suppressed;
+                                entries: root.log-entries;
+                                clear-log => { root.clear-log(); }
+                                reset-counts => { root.reset-counts(); }
+                            }
+                        }
+                    }
+
+                    // ADVANCED SETTINGS VIEW
+                    if root.show-advanced : VerticalLayout {
+                        spacing: 0px;
+
+                        if root.is-expanded : Rectangle {
+                            height: 44px;
+                            background: Theme.background;
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                alignment: space-between;
+
+                                HorizontalLayout {
+                                    spacing: 8px;
+
+                                    VerticalLayout {
+                                        alignment: center;
+                                        Rectangle {
+                                            width: 6px;
+                                            height: 6px;
+                                            border-radius: 3px;
+                                            background: Theme.accent;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: "ADVANCED SETTINGS";
+                                        color: Theme.text;
+                                        font-size: 11.5px;
+                                        font-weight: 700;
+                                        letter-spacing: 0.6px;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Rectangle {
+                                y: parent.height - 1px;
+                                width: parent.width;
+                                height: 1px;
+                                background: Theme.border;
+                            }
+                        }
+
+                        AdvancedPane {
+                            vertical-stretch: 1;
+                            drag-fix-enabled <=> root.drag-fix-enabled;
+                            drag-start-ms <=> root.drag-start-ms;
+                            drag-release-ms <=> root.drag-release-ms;
+                            min-delay-enabled <=> root.min-delay-enabled;
+                            min-delay-ms <=> root.min-delay-ms;
+                            bypass-rdp <=> root.bypass-rdp;
+                            start-with-windows <=> root.start-with-windows;
+                            last-active-device: root.last-active-device;
+                            ignored-devices: root.ignored-devices;
+                            set-drag-fix-enabled(v) => { root.set-drag-fix-enabled(v); }
+                            set-drag-start(v) => { root.set-drag-start(v); }
+                            set-drag-release(v) => { root.set-drag-release(v); }
+                            set-min-delay-enabled(v) => { root.set-min-delay-enabled(v); }
+                            set-min-delay(v) => { root.set-min-delay(v); }
+                            set-bypass-rdp(v) => { root.set-bypass-rdp(v); }
+                            set-start-with-windows(v) => { root.set-start-with-windows(v); }
+                            ignore-last-device => { root.ignore-last-device(); }
+                            remove-ignored-device(idx) => { root.remove-ignored-device(idx); }
+                        }
+                    }
+                }
+            }
+
+            // FOOTER STATUS BAR
+            Rectangle {
+                height: 28px;
+                background: Theme.background;
+
+                Rectangle {
+                    y: 0px;
+                    width: parent.width;
+                    height: 1px;
+                    background: Theme.border;
+                }
+
+                HorizontalLayout {
+                    padding-left: 14px;
+                    padding-right: 14px;
+                    alignment: space-between;
+
+                    Text {
+                        text: "v" + root.app-version + " · " + root.footer-status;
+                        color: Theme.text-muted;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+
+                    Text {
+                        text: "Close hides to tray";
+                        color: Theme.text-muted;
+                        font-size: 10.5px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+    }
+}

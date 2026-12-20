@@ -1,0 +1,196 @@
+import { Theme } from "../theme.slint";
+
+// Integrated frameless titlebar: M icon + Moulet + clickable status pill,
+// and crisp vector window controls (minimize, compact/expanded toggle, close).
+export component TitleBar inherits Rectangle {
+    in property <string> status-text: "Active";
+    in property <bool> hook-available: true;
+    in property <bool> paused: false;
+    in property <bool> expanded: true;
+
+    callback drag-window(length, length);
+    callback toggle-pause;
+    callback toggle-expand;
+    callback minimize-window;
+    callback close-window;
+
+    height: 40px;
+    background: Theme.background;
+
+    // Draggable background surface
+    TouchArea {
+        moved => {
+            if (self.pressed) {
+                root.drag-window(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 6px;
+        spacing: 8px;
+        alignment: space-between;
+
+        // Left: Hand-drawn M icon + Moulet + clickable status pill
+        HorizontalLayout {
+            spacing: 8px;
+            alignment: start;
+
+            Image {
+                source: @image-url("../../assets/titlebar-icon.png");
+                width: 20px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                image-fit: contain;
+                image-rendering: smooth;
+            }
+
+            Text {
+                text: "Moulet";
+                color: Theme.text;
+                font-size: 13.5px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+
+            // Clickable status pill (toggles Pause/Resume)
+            Rectangle {
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 10px;
+                background: status-ta.has-hover
+                    ? (root.paused ? Theme.warning-border : (root.hook-available ? Theme.accent-border : Theme.danger-soft))
+                    : (root.paused ? Theme.warning-soft : (root.hook-available ? Theme.accent-soft : Theme.danger-soft));
+                border-width: 1px;
+                border-color: root.paused ? Theme.warning-border : (root.hook-available ? Theme.accent-border : Theme.danger-border);
+
+                HorizontalLayout {
+                    padding-left: 7px;
+                    padding-right: 8px;
+                    spacing: 5px;
+
+                    VerticalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 5px;
+                            height: 5px;
+                            border-radius: 2.5px;
+                            background: root.paused ? Theme.warning : (root.hook-available ? Theme.accent : Theme.danger);
+                        }
+                    }
+
+                    Text {
+                        text: root.status-text;
+                        color: root.paused ? Theme.warning : (root.hook-available ? Theme.accent : Theme.danger);
+                        font-size: 10.5px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+
+                status-ta := TouchArea {
+                    enabled: root.hook-available;
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-pause(); }
+                }
+            }
+        }
+
+        // Right: Minimize, Expand/Compact toggle, Close-to-tray
+        HorizontalLayout {
+            spacing: 2px;
+            alignment: end;
+
+            // Minimize
+            Rectangle {
+                width: 30px;
+                height: 26px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                background: min-ta.has-hover ? Theme.surface-hover : transparent;
+
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: min-ta.has-hover ? Theme.text : Theme.text-muted;
+                    stroke-width: 1.3px;
+                    stroke-line-cap: round;
+                    commands: "M 1.5 5 L 8.5 5";
+                }
+
+                min-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.minimize-window(); }
+                }
+            }
+
+            // Expand / Compact mode toggle
+            Rectangle {
+                width: 30px;
+                height: 26px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                background: exp-ta.has-hover ? Theme.surface-hover : transparent;
+
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: exp-ta.has-hover ? Theme.text : Theme.text-muted;
+                    stroke-width: 1.2px;
+                    commands: root.expanded
+                        ? "M 2 3.2 L 7.2 3.2 L 7.2 8.4 L 2 8.4 Z M 3.5 1.8 L 8.5 1.8 L 8.5 6.8"
+                        : "M 1.5 1.5 L 8.5 1.5 L 8.5 8.5 L 1.5 8.5 Z";
+                }
+
+                exp-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.toggle-expand(); }
+                }
+            }
+
+            // Close to tray
+            Rectangle {
+                width: 30px;
+                height: 26px;
+                y: (parent.height - self.height) / 2;
+                border-radius: 5px;
+                background: close-ta.has-hover ? Theme.danger-soft : transparent;
+
+                Path {
+                    width: 10px;
+                    height: 10px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    viewbox-width: 10;
+                    viewbox-height: 10;
+                    stroke: close-ta.has-hover ? Theme.danger : Theme.text-muted;
+                    stroke-width: 1.3px;
+                    stroke-line-cap: round;
+                    commands: "M 2 2 L 8 8 M 8 2 L 2 8";
+                }
+
+                close-ta := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => { root.close-window(); }
+                }
+            }
+        }
+    }
+
+    // Bottom hairline
+    Rectangle {
+        y: parent.height - 1px;
+        width: parent.width;
+        height: 1px;
+        background: Theme.border;
+    }
+}
