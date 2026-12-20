@@ -75,9 +75,9 @@ stays out of your way.
 
 ## Download and Run
 
-1. Get `moulet.exe` from a release build (see
-   [Building and Development](#building-and-development) to build it
-   yourself).
+1. Download the latest `moulet.exe` from the
+   [Releases page](https://github.com/vioku/moulet/releases/latest), or
+   build it yourself ([Building and Development](#building-and-development)).
 2. Run it. The settings window opens and a Moulet icon appears in the
    system tray.
 3. Close the window whenever you like — Moulet keeps running in the tray.
