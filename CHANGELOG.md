@@ -7,6 +7,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-21
+
+### Added
+
+- Live-test bar strip showing recent raw events per channel (passed,
+  filtered, leaked, and held), with a two-lane display for scroll direction
+- Reset-to-defaults action in Advanced settings (two-step confirmation)
+
+### Changed
+
+- The wheel fix now requires two consecutive ticks to confirm a direction
+  reversal after the block window, and every wheel event is reported to
+  the live test
+- Live-test jitter classification now scales its window to your scroll
+  cadence and retroactively reclassifies proven phantom wheel excursions
+  when a closing tick completes the pattern
+- Enabling the wheel fix now starts at 110 ms instead of 50 ms
+
+### Fixed
+
+- Event log order now matches the bottom-pinned scrolling (newest at the
+  bottom)
+- Live-test bars now have uniform widths at fractional display scaling
+- The live-test summary line no longer shifts sideways when the
+  last-interval text changes length
+
 ## [0.1.2] - 2026-12-21
 
 ### Fixed
@@ -63,7 +89,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dragging a slider no longer rewrites the config file on every pointer
   event: changes are pushed to the hook live and persisted debounced
 
-[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.2...HEAD
+[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/vioku/moulet/releases/tag/v0.1.3
 [0.1.2]: https://github.com/vioku/moulet/releases/tag/v0.1.2
 [0.1.1]: https://github.com/vioku/moulet/releases/tag/v0.1.1
 [0.1.0]: https://github.com/vioku/moulet/releases/tag/v0.1.0

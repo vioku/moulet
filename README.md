@@ -52,8 +52,8 @@ stays out of your way.
   matching release is swallowed too, so applications never receive orphaned
   events.
 - **Scroll-wheel jitter fix** — blocks momentary reverse-direction scroll
-  ticks, vertical and horizontal independently, without slowing down normal
-  fast scrolling. Off by default.
+  ticks, vertical and horizontal independently, and holds the first tick of
+  a reversal until a second consecutive tick confirms it. Off by default.
 - **Drag-and-drop lock (experimental)** — keeps long left-button drags
   steady against micro-releases from a faulty switch. Off by default.
 - **Minimum-delay passthrough** — optionally let ultra-short click intervals
@@ -96,9 +96,10 @@ stays out of your way.
    faster than this after the previous release is treated as switch bounce
    and dropped. The default 50 ms catches typical bounce while leaving
    normal double-clicks (usually well over 100 ms apart) untouched.
-3. **Test it live** — the Click/Scroll Pad shows the last interval and
-   whether it passed or was blocked, and the event log lists recent
-   decisions. Click and scroll there to verify your setting.
+3. **Test it live** — the live-test strip bars each recent event by
+   outcome (passed, filtered, leaked, or held), the summary line shows
+   the last interval and verdict, and the event log lists recent
+   decisions. Click and scroll anywhere to verify your setting.
 4. **Tune gradually** — still seeing false double-clicks? Raise the
    threshold in small steps (for example 70 ms, then 90 ms). If your own
    intentional double-clicks start disappearing, you went too far — lower
@@ -133,8 +134,9 @@ release ── 180 ms ──✓ intentional click  → passed through
 The same idea covers the other failure modes:
 
 - **Wheel jitter** — a worn encoder briefly reports the opposite scroll
-  direction. A reversed tick arriving within the wheel threshold is dropped;
-  same-direction scrolling is never touched.
+  direction. Reversed ticks inside the wheel window are dropped outright,
+  and the first tick of a later reversal is held until a second consecutive
+  tick confirms the new direction; same-direction scrolling is never touched.
 - **Drag-and-drop lock** — after you press, hold, and move far enough, short
   accidental releases are ignored. The drag only ends when you actually
   release after the mouse has been quiet for the release delay.
@@ -182,7 +184,7 @@ crash.
 
 **My intentional double-clicks stopped working.**
 Your threshold is too high for your clicking speed. Lower it in small steps
-and watch the intervals in the Live Test Pad.
+and watch the intervals in the live test.
 
 **It still double-clicks sometimes.**
 Raise the threshold gradually. All thresholds cap at 200 ms by design — if
@@ -270,8 +272,11 @@ Filtering semantics, in short:
   measured from the last legitimate release).
 - Tick arithmetic is wrapping `u32` subtraction, matching Windows' 49.7-day
   millisecond counter.
-- Wheel events that reverse direction within the wheel threshold are
-  suppressed per axis; same-direction events always pass.
+- Wheel filtering is two-layered per axis: reversed ticks inside the
+  threshold window are suppressed outright, and after the window a reversal
+  must be confirmed by two consecutive ticks in the new direction (the
+  first is held). Same-direction events always pass. A 0 ms threshold
+  disables the wheel fix entirely.
 - Drag lock (left button, experimental) engages after the button is held
   for at least `drag_start_ms` and moved more than 5 px; while engaged,
   spurious presses and premature releases are suppressed until the mouse

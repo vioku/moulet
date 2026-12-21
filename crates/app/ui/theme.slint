@@ -26,6 +26,26 @@ export global Theme {
     out property <color> danger-soft: #2a151a;
     out property <color> danger-border: #6b2934;
 
+    out property <color> info: #60a5fa;
+    out property <color> info-soft: #0f1d33;
+    out property <color> info-border: #25508a;
+
     out property <length> radius: 8px;
     out property <length> radius-sm: 5px;
+}
+
+// Live-test event kinds shared by the strip, badge, and table:
+// 0 = normal pass, 1 = noise filtered, 2 = noise leaked, 3 = held (blocked, not judged noise).
+export global Kind {
+    public pure function color(kind: int) -> color {
+        return kind == 1 ? Theme.accent : (kind == 2 ? Theme.danger : (kind == 3 ? Theme.info : #5b6c84));
+    }
+
+    public pure function soft(kind: int) -> color {
+        return kind == 1 ? Theme.accent-soft : (kind == 2 ? Theme.danger-soft : (kind == 3 ? Theme.info-soft : Theme.surface-elevated));
+    }
+
+    public pure function border(kind: int) -> color {
+        return kind == 1 ? Theme.accent-border : (kind == 2 ? Theme.danger-border : (kind == 3 ? Theme.info-border : Theme.border-strong));
+    }
 }

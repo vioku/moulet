@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 
 /// Default double-click threshold for the left button.
 pub const DEFAULT_LEFT_THRESHOLD_MS: u16 = 50;
+/// Default reverse-scroll block window when the wheel jitter fix is enabled.
+pub const DEFAULT_WHEEL_THRESHOLD_MS: u16 = 110;
 /// Maximum threshold any slider can produce.
 pub const MAX_THRESHOLD_MS: u16 = 200;
 /// Default drag start delay, used when the user enables drag correction.

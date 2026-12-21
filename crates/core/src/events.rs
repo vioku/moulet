@@ -191,4 +191,20 @@ pub struct FilterReport {
     pub delta_ms: Option<u32>,
     pub decision: Decision,
     pub reason: Option<SuppressReason>,
+    /// Scroll direction for wheel events (`+1` = Up/Right, `-1` = Down/Left,
+    /// `0` for non-wheel button events).
+    pub wheel_sign: i8,
+    /// Whether the raw event *looks like* switch/encoder noise (a bounced
+    /// press or a phantom wheel reversal), judged only from raw timing and
+    /// direction. It is computed independently of the user's filter settings
+    /// so the live test can honestly show jitter that was filtered, jitter
+    /// that leaked through, and normal events.
+    pub jitter: bool,
+    /// Retroactive sandwich relabel (wheel only): when this tick closes an
+    /// opposite excursion (A–B–A or A–B–B–A) that timing proves was encoder
+    /// jitter, the value is how many immediately preceding ticks *on the
+    /// same axis* the UI should reclassify as jitter (0, 1, or 2). The
+    /// current tick itself is judged normally, and no pass/suppress
+    /// decision is affected — this is reporting only.
+    pub retro_jitter: u8,
 }

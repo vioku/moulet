@@ -1,22 +1,36 @@
-import { Theme } from "../theme.slint";
+import { Theme, Kind } from "../theme.slint";
 
-// One structured row in the Live Test / Event Log table.
+// One structured row in the event table. `kind` follows `Kind` in theme.slint.
 export struct LogRow {
     time: string,
     channel: string,
     event: string,
-    suppressed: bool,
+    kind: int,
+}
+
+// One bar in the live-test strip. `lane` 0 = top, 1 = bottom (wheel down);
+// `kind` follows `Kind` in theme.slint. `axis` (0 = vertical, 1 = horizontal,
+// -1 = button) is not drawn; it lets retroactive sandwich relabeling pick
+// the right previous bars when both wheel axes share one channel strip.
+export struct LiveTick {
+    lane: int,
+    kind: int,
+    axis: int,
 }
 
 component VerdictBadge inherits Rectangle {
     in property <string> text;
-    in property <bool> suppressed;
+    in property <int> kind;
 
+    // Fixed width: verdict texts differ in length ([ PASSED ] vs
+    // [ FILTERED ]), and an auto-sized badge kept shifting the summary
+    // detail text sideways between events.
+    width: 96px;
     height: 22px;
     border-radius: 4px;
-    background: root.suppressed ? Theme.danger-soft : Theme.accent-soft;
+    background: Kind.soft(root.kind);
     border-width: 1px;
-    border-color: root.suppressed ? Theme.danger-border : Theme.accent-border;
+    border-color: Kind.border(root.kind);
 
     HorizontalLayout {
         padding-left: 8px;
@@ -25,7 +39,7 @@ component VerdictBadge inherits Rectangle {
 
         Text {
             text: root.text;
-            color: root.suppressed ? Theme.danger : Theme.accent;
+            color: Kind.color(root.kind);
             font-size: 10px;
             font-weight: 700;
             vertical-alignment: center;
@@ -34,21 +48,331 @@ component VerdictBadge inherits Rectangle {
     }
 }
 
-// Responsive LIVE TEST + scrollable Event Log section (Compact & Expanded).
+component LegendItem inherits HorizontalLayout {
+    in property <int> kind;
+    in property <string> label;
+
+    spacing: 4px;
+
+    VerticalLayout {
+        alignment: center;
+        Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 1.5px;
+            background: Kind.color(root.kind);
+        }
+    }
+
+    Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 9px;
+        vertical-alignment: center;
+    }
+}
+
+// The bar strip shared by every channel. Each raw event is one bar; the bar
+// colour is the honest outcome (see `Kind`). Bars are spread across the whole
+// width: `capacity` slots, newest on the right once the strip is full.
+component LiveStrip inherits Rectangle {
+    in property <[LiveTick]> ticks: [];
+    in property <bool> two-lane: false;
+    in property <string> top-label: "";
+    in property <string> bottom-label: "";
+    // Must equal MAX_LIVE_TICKS in ui_bridge.rs.
+    property <int> capacity: 40;
+    // Width reserved on the left for the lane labels so they never paint
+    // over the first bars.
+    property <length> gutter: root.two-lane ? 34phx : 0px;
+    // Everything below is snapped to whole *physical* pixels. Fractional
+    // positions/sizes get rounded independently by the renderer, which made
+    // some bars 1px wider than their neighbours.
+    property <length> area-h: Math.floor(area.height / 1phx) * 1phx;
+    property <length> slot: Math.floor((area.width - root.gutter) / root.capacity / 1phx) * 1phx;
+    property <length> origin: Math.floor(((area.width - root.gutter) - root.slot * root.capacity) / 2 / 1phx) * 1phx;
+    property <length> lane-h: Math.floor((root.area-h - 5phx) / 2 / 1phx) * 1phx;
+    // Align the strip to the physical pixel grid in *window* coordinates.
+    // Snapping local coordinates is not enough: `area` itself can start at a
+    // fractional physical offset (e.g. at 125% scaling), which made the
+    // rasterizer round each bar's edges independently.
+    property <length> origin-x: Math.floor((area.absolute-position.x + root.gutter + root.origin) / 1phx) * 1phx - area.absolute-position.x;
+    property <length> origin-y: Math.floor(area.absolute-position.y / 1phx) * 1phx - area.absolute-position.y;
+
+    border-radius: Theme.radius-sm;
+    background: Theme.surface-inset;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    VerticalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: 4px;
+
+        HorizontalLayout {
+            height: 12px;
+            spacing: 9px;
+            alignment: start;
+
+            LegendItem { kind: 0; label: "Pass"; }
+            LegendItem { kind: 1; label: "Filtered"; }
+            LegendItem { kind: 2; label: "Leaked"; }
+            LegendItem { kind: 3; label: "Held"; }
+        }
+
+        area := Rectangle {
+            vertical-stretch: 1;
+            background: transparent;
+
+            if root.two-lane : Rectangle {
+                y: Math.floor((root.area-h - 1phx) / 2 / 1phx) * 1phx;
+                width: parent.width;
+                height: 1phx;
+                background: Theme.border-strong;
+            }
+
+            for tick[i] in root.ticks : Rectangle {
+                x: root.origin-x + i * root.slot + 1phx;
+                width: Math.max(2phx, root.slot - 2phx);
+                y: !root.two-lane ? root.origin-y + 1phx : (tick.lane == 0 ? root.origin-y + 1phx : root.origin-y + root.area-h - 1phx - root.lane-h);
+                height: !root.two-lane ? root.area-h - 2phx : root.lane-h;
+                background: Kind.color(tick.kind);
+            }
+
+            if root.ticks.length == 0 : Text {
+                text: "Waiting for input…";
+                color: Theme.text-muted;
+                font-size: 10.5px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.two-lane : Text {
+                x: 2px;
+                y: 0px;
+                text: root.top-label;
+                color: Theme.text-muted;
+                font-size: 9px;
+                font-weight: 700;
+            }
+
+            if root.two-lane : Text {
+                x: 2px;
+                y: area.height - 12px;
+                text: root.bottom-label;
+                color: Theme.text-muted;
+                font-size: 9px;
+                font-weight: 700;
+            }
+        }
+    }
+}
+
+// "Last: 16ms  [ FILTERED ]  detail" line shown under the strip.
+component LiveSummary inherits HorizontalLayout {
+    in property <string> last-delta: "--";
+    in property <string> last-verdict: "";
+    in property <int> last-kind: 0;
+    in property <string> last-detail: "";
+
+    spacing: 8px;
+
+    Text {
+        text: "Last:";
+        color: Theme.text-muted;
+        font-size: 11.5px;
+        vertical-alignment: center;
+    }
+
+    // Fixed-width slot: delta texts vary in length ("5ms" .. "9999+ms"),
+    // and an auto-sized text kept shifting the badge and detail sideways
+    // between events. Right-aligned so the numeric column reads cleanly.
+    Text {
+        text: root.last-delta;
+        width: 60px;
+        color: Theme.text;
+        font-size: 11.5px;
+        font-weight: 700;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+    }
+
+    if root.last-verdict != "" : VerticalLayout {
+        alignment: center;
+        VerdictBadge {
+            text: root.last-verdict;
+            kind: root.last-kind;
+        }
+    }
+
+    Text {
+        text: root.last-detail;
+        color: Theme.text-muted;
+        font-size: 10.5px;
+        overflow: elide;
+        vertical-alignment: center;
+        horizontal-stretch: 1;
+    }
+}
+
+component EventTable inherits Rectangle {
+    in property <[LogRow]> entries: [];
+    in property <string> channel-header: "CHANNEL";
+    in property <length> channel-width: 56px;
+
+    border-radius: Theme.radius;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.border;
+    clip: true;
+
+    // Whether the log is pinned to the newest row. Cleared as soon as the user
+    // scrolls away from the bottom so new events never yank the view.
+    property <bool> follow: true;
+
+    VerticalLayout {
+        spacing: 0px;
+
+        Rectangle {
+            height: 24px;
+            background: Theme.surface-elevated;
+
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                spacing: 6px;
+
+                Text { text: "TIME"; width: 52px; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                Text { text: root.channel-header; width: root.channel-width; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+                Text { text: "EVENT"; horizontal-stretch: 1; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
+            }
+
+            Rectangle {
+                y: parent.height - 1px;
+                width: parent.width;
+                height: 1px;
+                background: Theme.border;
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            clip: true;
+
+            table-scroll := Flickable {
+                width: 100%;
+                height: 100%;
+                content-width: self.width;
+                content-height: table-list.preferred-height;
+
+                flicked => {
+                    root.follow = self.content-y <= -Math.max(0px, self.content-height - self.height) + 4px;
+                }
+
+                // New rows are appended at the bottom. Stay pinned to the end only
+                // while the user is already there; otherwise leave the view alone.
+                changed content-height => {
+                    if (self.content-height <= self.height) {
+                        root.follow = true;
+                    }
+                    if (root.follow) {
+                        self.content-y = -Math.max(0px, self.content-height - self.height);
+                    }
+                }
+
+                table-list := VerticalLayout {
+                    spacing: 0px;
+
+                    for row in root.entries : Rectangle {
+                        height: 24px;
+                        background: transparent;
+
+                        HorizontalLayout {
+                            padding-left: 10px;
+                            padding-right: 12px;
+                            spacing: 6px;
+
+                            Text {
+                                text: row.time;
+                                width: 52px;
+                                color: row.kind == 0 ? Theme.text-muted : Kind.color(row.kind);
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: row.channel;
+                                width: root.channel-width;
+                                color: Theme.text-secondary;
+                                font-size: 11px;
+                                font-family: "Consolas";
+                                vertical-alignment: center;
+                            }
+
+                            Text {
+                                text: row.event;
+                                horizontal-stretch: 1;
+                                color: row.kind == 0 ? Theme.text-muted : Theme.text;
+                                font-size: 11px;
+                                overflow: elide;
+                                vertical-alignment: center;
+                            }
+                        }
+
+                        Rectangle {
+                            y: parent.height - 1px;
+                            width: parent.width;
+                            height: 1px;
+                            background: Theme.border;
+                            opacity: 0.55;
+                        }
+                    }
+                }
+            }
+
+            if root.entries.length == 0 : Text {
+                text: "Waiting for mouse events…";
+                color: Theme.text-muted;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+
+            if root.entries.length > 0 && table-scroll.content-height > table-scroll.height : Rectangle {
+                x: parent.width - 5px;
+                y: 3px + (parent.height - 6px - self.height) * (-table-scroll.content-y / Math.max(1px, table-scroll.content-height - table-scroll.height));
+                width: 3px;
+                height: Math.max(18px, (parent.height - 6px) * (table-scroll.height / Math.max(1px, table-scroll.content-height)));
+                border-radius: 1.5px;
+                background: Theme.border-strong;
+            }
+        }
+    }
+}
+
+// LIVE TEST section, identical for every channel: a bar strip of recent
+// events (wheel uses two lanes, UP above / DOWN below), a one-line summary of
+// the last event, and a scrollable event table.
 export component LiveTestPane inherits VerticalLayout {
     in property <bool> expanded: true;
+    in property <bool> two-lane: false;
+    in property <string> title: "Click test";
     in property <bool> has-counts: false;
     in property <string> last-delta: "--";
     in property <string> last-verdict: "";
-    in property <string> last-detail: "Click or scroll to test";
-    in property <bool> last-suppressed: false;
+    in property <string> last-detail: "";
+    in property <int> last-kind: 0;
     in property <[LogRow]> entries: [];
+    in property <[LiveTick]> live-ticks: [];
     callback clear-log;
     callback reset-counts;
 
     spacing: 8px;
 
-    // Section header
     HorizontalLayout {
         alignment: space-between;
 
@@ -100,14 +424,19 @@ export component LiveTestPane inherits VerticalLayout {
         }
     }
 
-    // EXPANDED: Side-by-side Click/Scroll Pad + Structured Scrollable Event Table
+    // EXPANDED: strip card on the left, event table on the right.
     if root.expanded : HorizontalLayout {
         spacing: 12px;
         vertical-stretch: 1;
 
-        // Left: Click / Scroll Pad
         Rectangle {
-            horizontal-stretch: 45;
+            horizontal-stretch: 55;
+            // Lock the 55/45 split to the pane width. Without min = max the
+            // layout allocates from content preferred widths, so this card
+            // (and every bar slot inside it) resized whenever the summary
+            // or table text changed length during testing.
+            min-width: (root.width - 12px) * 55 / 100;
+            max-width: (root.width - 12px) * 55 / 100;
             min-height: 136px;
             border-radius: Theme.radius;
             background: Theme.surface;
@@ -119,311 +448,65 @@ export component LiveTestPane inherits VerticalLayout {
                 spacing: 8px;
 
                 Text {
-                    text: "Click / Scroll Pad";
+                    text: root.title;
                     color: Theme.text-secondary;
                     font-size: 11px;
                 }
 
-                Rectangle {
+                LiveStrip {
                     vertical-stretch: 1;
-                    border-radius: Theme.radius-sm;
-                    background: Theme.surface-inset;
-                    border-width: 1px;
-                    border-color: root.last-verdict == ""
-                        ? Theme.border
-                        : (root.last-suppressed ? Theme.danger-border : Theme.accent-border);
+                    ticks: root.live-ticks;
+                    two-lane: root.two-lane;
+                    top-label: "UP ↑";
+                    bottom-label: "DOWN ↓";
+                }
 
-                    VerticalLayout {
-                        alignment: center;
-                        spacing: 6px;
-                        padding: 8px;
-
-                        HorizontalLayout {
-                            alignment: center;
-                            spacing: 4px;
-
-                            Text {
-                                text: "Last:";
-                                color: Theme.text-muted;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-
-                            Text {
-                                text: root.last-delta;
-                                color: Theme.text;
-                                font-size: 12px;
-                                font-weight: 700;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        if root.last-verdict != "" : HorizontalLayout {
-                            alignment: center;
-                            VerdictBadge {
-                                text: root.last-verdict;
-                                suppressed: root.last-suppressed;
-                            }
-                        }
-
-                        Text {
-                            text: root.last-detail;
-                            color: Theme.text-muted;
-                            font-size: 10.5px;
-                            horizontal-alignment: center;
-                        }
-                    }
+                LiveSummary {
+                    height: 22px;
+                    last-delta: root.last-delta;
+                    last-verdict: root.last-verdict;
+                    last-kind: root.last-kind;
+                    last-detail: root.last-detail;
                 }
             }
         }
 
-        // Right: Bounded Scrollable Event Table
-        Rectangle {
-            horizontal-stretch: 55;
+        EventTable {
+            horizontal-stretch: 45;
+            min-width: (root.width - 12px) * 45 / 100;
+            max-width: (root.width - 12px) * 45 / 100;
             height: 136px;
-            border-radius: Theme.radius;
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
-
-            VerticalLayout {
-                spacing: 0px;
-
-                // Table header
-                Rectangle {
-                    height: 24px;
-                    background: Theme.surface-elevated;
-
-                    HorizontalLayout {
-                        padding-left: 10px;
-                        padding-right: 10px;
-                        spacing: 6px;
-
-                        Text { text: "TIME"; width: 46px; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "CHANNEL"; width: 52px; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
-                        Text { text: "EVENT"; horizontal-stretch: 1; color: Theme.text-muted; font-size: 9.5px; font-weight: 700; vertical-alignment: center; }
-                    }
-
-                    Rectangle {
-                        y: parent.height - 1px;
-                        width: parent.width;
-                        height: 1px;
-                        background: Theme.border;
-                    }
-                }
-
-                // Scrollable rows viewport
-                Rectangle {
-                    vertical-stretch: 1;
-                    clip: true;
-
-                    exp-scroll := Flickable {
-                        width: 100%;
-                        height: 100%;
-                        content-width: self.width;
-                        content-height: exp-list.preferred-height;
-
-                        exp-list := VerticalLayout {
-                            spacing: 0px;
-
-                            for row in root.entries : Rectangle {
-                                height: 24px;
-                                background: transparent;
-
-                                HorizontalLayout {
-                                    padding-left: 10px;
-                                    padding-right: 12px;
-                                    spacing: 6px;
-
-                                    Text {
-                                        text: row.time;
-                                        width: 46px;
-                                        color: row.suppressed ? Theme.danger : Theme.text-muted;
-                                        font-size: 11px;
-                                        font-family: "Consolas";
-                                        vertical-alignment: center;
-                                    }
-
-                                    Text {
-                                        text: row.channel;
-                                        width: 52px;
-                                        color: Theme.text-secondary;
-                                        font-size: 11px;
-                                        font-family: "Consolas";
-                                        vertical-alignment: center;
-                                    }
-
-                                    Text {
-                                        text: row.event;
-                                        horizontal-stretch: 1;
-                                        color: row.suppressed ? Theme.text : Theme.text-muted;
-                                        font-size: 11px;
-                                        overflow: elide;
-                                        vertical-alignment: center;
-                                    }
-                                }
-
-                                Rectangle {
-                                    y: parent.height - 1px;
-                                    width: parent.width;
-                                    height: 1px;
-                                    background: Theme.border;
-                                    opacity: 0.55;
-                                }
-                            }
-                        }
-                    }
-
-                    if root.entries.length == 0 : Text {
-                        text: "Waiting for mouse events…";
-                        color: Theme.text-muted;
-                        font-size: 11px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-
-                    if root.entries.length > 0 && exp-scroll.content-height > exp-scroll.height : Rectangle {
-                        x: parent.width - 5px;
-                        y: 3px + (parent.height - 6px - self.height) * (-exp-scroll.content-y / Math.max(1px, exp-scroll.content-height - exp-scroll.height));
-                        width: 3px;
-                        height: Math.max(18px, (parent.height - 6px) * (exp-scroll.height / Math.max(1px, exp-scroll.content-height)));
-                        border-radius: 1.5px;
-                        background: Theme.border-strong;
-                    }
-                }
-            }
+            entries: root.entries;
         }
     }
 
-    // COMPACT: Single Click/Scroll Pad bar + Bounded Scrollable Event List
+    // COMPACT: same pieces stacked vertically.
     if !root.expanded : VerticalLayout {
         spacing: 8px;
         vertical-stretch: 1;
 
-        Rectangle {
-            height: 36px;
-            border-radius: Theme.radius-sm;
-            background: Theme.surface;
-            border-width: 1px;
-            border-color: Theme.border;
-
-            HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 8px;
-                alignment: space-between;
-
-                HorizontalLayout {
-                    spacing: 4px;
-
-                    Text {
-                        text: "Click / Scroll Pad · Last:";
-                        color: Theme.text-secondary;
-                        font-size: 11.5px;
-                        vertical-alignment: center;
-                    }
-
-                    Text {
-                        text: root.last-delta;
-                        color: Theme.text;
-                        font-size: 11.5px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                }
-
-                if root.last-verdict != "" : VerticalLayout {
-                    alignment: center;
-                    VerdictBadge {
-                        text: root.last-verdict;
-                        suppressed: root.last-suppressed;
-                    }
-                }
-            }
+        LiveStrip {
+            height: 74px;
+            ticks: root.live-ticks;
+            two-lane: root.two-lane;
+            top-label: "UP ↑";
+            bottom-label: "DOWN ↓";
         }
 
-        // Fixed-height scrollable compact log list
-        Rectangle {
-            height: 106px;
-            border-radius: Theme.radius-sm;
-            background: Theme.surface-inset;
-            border-width: 1px;
-            border-color: Theme.border;
-            clip: true;
+        LiveSummary {
+            height: 22px;
+            last-delta: root.last-delta;
+            last-verdict: root.last-verdict;
+            last-kind: root.last-kind;
+            last-detail: root.last-detail;
+        }
 
-            cmp-scroll := Flickable {
-                width: 100%;
-                height: 100%;
-                content-width: self.width;
-                content-height: cmp-list.preferred-height;
-
-                cmp-list := VerticalLayout {
-                    spacing: 0px;
-
-                    for row in root.entries : Rectangle {
-                        height: 24px;
-                        background: transparent;
-
-                        HorizontalLayout {
-                            padding-left: 10px;
-                            padding-right: 12px;
-                            spacing: 10px;
-
-                            Text {
-                                text: row.time;
-                                width: 42px;
-                                color: row.suppressed ? Theme.danger : Theme.text-muted;
-                                font-size: 11px;
-                                font-family: "Consolas";
-                                vertical-alignment: center;
-                            }
-
-                            Text {
-                                text: row.channel;
-                                width: 22px;
-                                color: Theme.text-secondary;
-                                font-size: 11px;
-                                font-family: "Consolas";
-                                vertical-alignment: center;
-                            }
-
-                            Text {
-                                text: row.event;
-                                horizontal-stretch: 1;
-                                color: row.suppressed ? Theme.text : Theme.text-muted;
-                                font-size: 11px;
-                                overflow: elide;
-                                vertical-alignment: center;
-                            }
-                        }
-
-                        Rectangle {
-                            y: parent.height - 1px;
-                            width: parent.width;
-                            height: 1px;
-                            background: Theme.border;
-                            opacity: 0.55;
-                        }
-                    }
-                }
-            }
-
-            if root.entries.length == 0 : Text {
-                text: "Waiting for mouse events…";
-                color: Theme.text-muted;
-                font-size: 11px;
-                horizontal-alignment: center;
-                vertical-alignment: center;
-            }
-
-            if root.entries.length > 0 && cmp-scroll.content-height > cmp-scroll.height : Rectangle {
-                x: parent.width - 5px;
-                y: 3px + (parent.height - 6px - self.height) * (-cmp-scroll.content-y / Math.max(1px, cmp-scroll.content-height - cmp-scroll.height));
-                width: 3px;
-                height: Math.max(18px, (parent.height - 6px) * (cmp-scroll.height / Math.max(1px, cmp-scroll.content-height)));
-                border-radius: 1.5px;
-                background: Theme.border-strong;
-            }
+        EventTable {
+            vertical-stretch: 1;
+            min-height: 54px;
+            entries: root.entries;
+            channel-header: "CH";
+            channel-width: 28px;
         }
     }
 }

@@ -58,6 +58,19 @@ export component AdvancedPane inherits Flickable {
     callback set-start-with-windows(bool);
     callback ignore-last-device;
     callback remove-ignored-device(int);
+    callback reset-to-defaults;
+
+    // Two-step confirmation for the destructive reset below: the first
+    // click arms the button, the second within 3 seconds executes it.
+    property <bool> reset-armed: false;
+
+    Timer {
+        interval: 3s;
+        running: root.reset-armed;
+        triggered => {
+            root.reset-armed = false;
+        }
+    }
 
     content-width: self.width;
     content-height: inner.preferred-height;
@@ -229,6 +242,68 @@ export component AdvancedPane inherits Flickable {
                         TouchArea {
                             mouse-cursor: pointer;
                             clicked => { root.remove-ignored-device(idx); }
+                        }
+                    }
+                }
+            }
+        }
+
+        Rectangle { height: 1px; background: Theme.border; }
+
+        // Reset all settings to defaults
+        HorizontalLayout {
+            spacing: 12px;
+            alignment: space-between;
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 2px;
+
+                Text {
+                    text: "Reset to defaults";
+                    color: Theme.text;
+                    font-size: 12.5px;
+                }
+
+                Text {
+                    text: "Restore all thresholds, options, and ignored devices";
+                    color: Theme.text-muted;
+                    font-size: 10.5px;
+                    wrap: word-wrap;
+                }
+            }
+
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    height: 26px;
+                    border-radius: 5px;
+                    background: (root.reset-armed || rst-def-ta.has-hover) ? Theme.danger-soft : Theme.surface-elevated;
+                    border-width: 1px;
+                    border-color: (root.reset-armed || rst-def-ta.has-hover) ? Theme.danger-border : Theme.border-strong;
+
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+
+                        Text {
+                            text: root.reset-armed ? "Click again to confirm" : "Reset defaults";
+                            color: (root.reset-armed || rst-def-ta.has-hover) ? Theme.danger : Theme.text-secondary;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    rst-def-ta := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if (root.reset-armed) {
+                                root.reset-armed = false;
+                                root.reset-to-defaults();
+                            } else {
+                                root.reset-armed = true;
+                            }
                         }
                     }
                 }

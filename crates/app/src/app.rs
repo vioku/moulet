@@ -28,7 +28,7 @@ use slint::{
     VecModel,
 };
 
-use crate::{LogRow, MainWindow, MouletTray, cli, config, logging, ui_bridge};
+use crate::{LiveTick, LogRow, MainWindow, MouletTray, cli, config, logging, ui_bridge};
 
 const COMPACT_WIDTH: f32 = 380.0;
 const EXPANDED_WIDTH: f32 = 740.0;
@@ -40,6 +40,7 @@ struct ActiveWindow {
     timer: Timer,
     ignored_model: Rc<VecModel<SharedString>>,
     log_model: Rc<VecModel<LogRow>>,
+    tick_model: Rc<VecModel<LiveTick>>,
 }
 
 struct AppState {
@@ -53,6 +54,10 @@ struct AppState {
     save_timer: Timer,
     hook: Option<HookHandle>,
     log_rows: VecDeque<LogRow>,
+    /// Wheel axis (0/1, -1 for buttons) parallel to `log_rows`, so a
+    /// retroactive sandwich verdict can find the exact rows to relabel.
+    log_axes: VecDeque<i8>,
+    live_ticks: [VecDeque<LiveTick>; 6],
     active_window: Option<ActiveWindow>,
 }
 
@@ -171,6 +176,12 @@ impl AppState {
             drop(active);
             self.log_rows.clear();
             self.log_rows.shrink_to_fit();
+            self.log_axes.clear();
+            self.log_axes.shrink_to_fit();
+            for ticks in &mut self.live_ticks {
+                ticks.clear();
+                ticks.shrink_to_fit();
+            }
             if let Some(handle) = self.hook.as_ref() {
                 handle.set_ui_observing(false);
             }
@@ -240,6 +251,8 @@ fn run_inner(args: cli::Args) -> Result<(), Box<dyn Error>> {
         save_timer: Timer::default(),
         hook,
         log_rows: VecDeque::with_capacity(ui_bridge::MAX_LOG_ENTRIES),
+        log_axes: VecDeque::with_capacity(ui_bridge::MAX_LOG_ENTRIES),
+        live_ticks: std::array::from_fn(|_| VecDeque::with_capacity(ui_bridge::MAX_LIVE_TICKS)),
         active_window: None,
     }));
 
@@ -302,6 +315,7 @@ fn open_or_focus_window(
     let ui = MainWindow::new()?;
     let ignored_model = Rc::new(VecModel::<SharedString>::default());
     let log_model = Rc::new(VecModel::<LogRow>::default());
+    let tick_model = Rc::new(VecModel::<LiveTick>::default());
 
     {
         let st = state.borrow();
@@ -332,6 +346,8 @@ fn open_or_focus_window(
 
         log_model.set_vec(st.log_rows.iter().cloned().collect::<Vec<_>>());
         ui.set_log_entries(ModelRc::from(log_model.clone()));
+        ui_bridge::sync_live_ticks(&tick_model, &st.live_ticks, st.selected_input);
+        ui.set_live_ticks(ModelRc::from(tick_model.clone()));
 
         ui_bridge::sync_settings_to_ui(
             &ui,
@@ -362,6 +378,9 @@ fn open_or_focus_window(
             let AppState {
                 hook,
                 log_rows,
+                log_axes,
+                live_ticks,
+                selected_input,
                 active_window,
                 paused,
                 no_hook,
@@ -410,7 +429,14 @@ fn open_or_focus_window(
             }
 
             handle.drain_reports(|report| {
-                ui_bridge::apply_report(&active.window, report, log_rows, &active.log_model);
+                let mut sink = ui_bridge::ReportSink {
+                    log_rows: &mut *log_rows,
+                    log_axes: &mut *log_axes,
+                    log_model: &active.log_model,
+                    live_ticks: &mut *live_ticks,
+                    tick_model: &active.tick_model,
+                };
+                ui_bridge::apply_report(&active.window, report, &mut sink, *selected_input);
             });
         }
     });
@@ -423,6 +449,7 @@ fn open_or_focus_window(
         timer,
         ignored_model,
         log_model,
+        tick_model,
     });
     Ok(())
 }
@@ -520,6 +547,7 @@ fn wire_window_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, tray: &
             let mut st = state.borrow_mut();
             st.selected_input = (idx.clamp(0, 5)) as usize;
             if let Some(active) = st.active_window.as_ref() {
+                ui_bridge::sync_live_ticks(&active.tick_model, &st.live_ticks, st.selected_input);
                 ui_bridge::sync_settings_to_ui(
                     &active.window,
                     &st.settings,
@@ -693,8 +721,13 @@ fn wire_window_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, tray: &
         move || {
             let mut st = state.borrow_mut();
             st.log_rows.clear();
+            st.log_axes.clear();
+            for ticks in &mut st.live_ticks {
+                ticks.clear();
+            }
             if let Some(active) = st.active_window.as_ref() {
                 active.log_model.set_vec(Vec::new());
+                active.tick_model.set_vec(Vec::new());
             }
         }
     });
@@ -709,6 +742,30 @@ fn wire_window_callbacks(ui: &MainWindow, state: &Rc<RefCell<AppState>>, tray: &
             if let Some(active) = st.active_window.as_ref() {
                 ui_bridge::sync_channel_counts(&active.window, [0; 6]);
             }
+        }
+    });
+
+    ui.on_reset_to_defaults({
+        let state = state.clone();
+        move || {
+            let mut st = state.borrow_mut();
+            let mut autostart_clear_failed = false;
+            if st.settings.start_with_windows
+                && let Err(err) = autostart::set_enabled(false)
+            {
+                autostart_clear_failed = true;
+                logging::info(format_args!(
+                    "failed to clear autostart during reset: {err}"
+                ));
+            }
+            st.settings = Settings::default();
+            // Keep the setting truthful when the registry entry could not
+            // be removed: it is still launching Moulet at login.
+            if autostart_clear_failed {
+                st.settings.start_with_windows = true;
+            }
+            st.cached_thresholds = ui_bridge::initial_threshold_cache(&st.settings);
+            st.persist_and_push_settings();
         }
     });
 }
