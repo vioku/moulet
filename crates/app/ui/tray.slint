@@ -1,9 +1,10 @@
 // System tray icon and menu (Slint native SystemTrayIcon).
 export component MouletTray inherits SystemTrayIcon {
     icon: @image-url("../assets/tray-icon.png");
-    tooltip: root.paused ? "Moulet (Paused)" : "Moulet";
+    tooltip: root.hook-failed ? "Moulet (Hook stopped)" : (root.paused ? "Moulet (Paused)" : "Moulet");
 
     in-out property <bool> paused: false;
+    in-out property <bool> hook-failed: false;
 
     callback open-requested;
     callback toggle-pause-requested;

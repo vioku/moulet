@@ -51,10 +51,11 @@ struct HookShared {
     events_seen: AtomicU64,
     suppressed_count: AtomicU64,
     suppressed_per_channel: [AtomicU64; 6],
+    alive: AtomicBool,
     paused: AtomicBool,
     ui_observing: AtomicBool,
     settings_gen: AtomicU64,
-    settings: Mutex<Settings>,
+    settings: Mutex<Arc<Settings>>,
     last_device: Mutex<Option<String>>,
     report_tx: Mutex<Option<SyncSender<FilterReport>>>,
     failure: Mutex<Option<String>>,
@@ -66,10 +67,11 @@ impl HookShared {
             events_seen: AtomicU64::new(0),
             suppressed_count: AtomicU64::new(0),
             suppressed_per_channel: std::array::from_fn(|_| AtomicU64::new(0)),
+            alive: AtomicBool::new(false),
             paused: AtomicBool::new(false),
             ui_observing: AtomicBool::new(false),
             settings_gen: AtomicU64::new(1),
-            settings: Mutex::new(Settings::default()),
+            settings: Mutex::new(Arc::new(Settings::default())),
             last_device: Mutex::new(None),
             report_tx: Mutex::new(None),
             failure: Mutex::new(None),
@@ -83,9 +85,10 @@ static HOOK_HANDLE_VALUE: AtomicUsize = AtomicUsize::new(0);
 /// Thread-local state accessed exclusively inside `mouse_hook_proc`.
 struct HookThreadLocal {
     filter: ClickFilter,
-    settings: Settings,
+    settings: Arc<Settings>,
     settings_gen: u64,
     was_paused: bool,
+    was_bypassed: bool,
     report_tx: Option<SyncSender<FilterReport>>,
 }
 
@@ -93,9 +96,10 @@ impl Default for HookThreadLocal {
     fn default() -> Self {
         Self {
             filter: ClickFilter::new(),
-            settings: Settings::default(),
+            settings: Arc::new(Settings::default()),
             settings_gen: 0,
             was_paused: false,
+            was_bypassed: false,
             report_tx: None,
         }
     }
@@ -124,10 +128,12 @@ impl HookHandle {
     /// install `WH_MOUSE_LL` with the provided initial [`Settings`].
     pub fn spawn(initial_settings: Settings) -> Result<Self, Error> {
         let shared = SHARED.get_or_init(|| Arc::new(HookShared::new())).clone();
+        let initial_arc = Arc::new(initial_settings);
         if let Ok(mut guard) = shared.settings.lock() {
-            *guard = initial_settings;
+            *guard = initial_arc;
         }
         shared.settings_gen.fetch_add(1, Ordering::Release);
+        shared.alive.store(false, Ordering::Release);
         shared.paused.store(false, Ordering::Release);
         shared.ui_observing.store(false, Ordering::Release);
         if let Ok(mut failure) = shared.failure.lock() {
@@ -172,10 +178,17 @@ impl HookHandle {
 
     /// Publish updated settings to the hook thread.
     pub fn update_settings(&self, settings: Settings) {
+        let snapshot = Arc::new(settings);
         if let Ok(mut guard) = self.shared.settings.lock() {
-            *guard = settings;
+            *guard = snapshot;
         }
         self.shared.settings_gen.fetch_add(1, Ordering::Release);
+    }
+
+    /// Whether the hook thread and `WH_MOUSE_LL` loop are currently alive.
+    #[must_use]
+    pub fn is_alive(&self) -> bool {
+        self.shared.alive.load(Ordering::Acquire)
     }
 
     /// Pause or resume click filtering without uninstalling the hook.
@@ -313,7 +326,9 @@ fn hook_thread_main(
         let _ = PeekMessageW(&mut priming, None, 0, 0, PM_NOINPUT);
     }
 
+    shared.alive.store(true, Ordering::Release);
     if result_tx.send(Ok(())).is_err() {
+        shared.alive.store(false, Ordering::Release);
         HOOK_HANDLE_VALUE.store(0, Ordering::Release);
         let _ = unsafe { UnhookWindowsHookEx(hook) };
         return;
@@ -324,6 +339,7 @@ fn hook_thread_main(
     {
         *failure = Some(e.to_string());
     }
+    shared.alive.store(false, Ordering::Release);
     HOOK_HANDLE_VALUE.store(0, Ordering::Release);
 }
 
@@ -468,27 +484,35 @@ fn evaluate_hook_event(shared: &HookShared, w_param: WPARAM, l_param: LPARAM) ->
         }
         local.was_paused = false;
 
-        // Refresh thread-local settings snapshot only when changed.
+        // Refresh thread-local Arc<Settings> snapshot only when changed (zero
+        // heap allocation inside the mutex).
         if local.settings_gen != current_gen
             && let Ok(guard) = shared.settings.try_lock()
         {
-            local.settings = guard.clone();
+            local.settings = Arc::clone(&*guard);
             local.settings_gen = current_gen;
         }
 
-        if local.settings.bypass_remote_desktop && remote_session::is_remote_session() {
-            return Decision::Pass;
-        }
+        // Pull any queued WM_INPUT messages for our hidden window before
+        // checking device attribution so rapid mouse/touchpad switches stay accurate.
+        raw_input::drain_pending_raw_input();
 
-        // Check active Raw Input device: non-mouse (touchpad) or ignored path passes through.
+        let rdp_bypassed =
+            local.settings.bypass_remote_desktop && remote_session::is_remote_session();
         let device_bypassed = raw_input::with_active_device(|active| match active {
             Some((false, _)) => true,
             Some((true, path)) if !path.is_empty() => local.settings.is_device_ignored(path),
             _ => false,
         });
-        if device_bypassed {
+
+        if rdp_bypassed || device_bypassed {
+            if !local.was_bypassed {
+                local.filter.reset_transient();
+                local.was_bypassed = true;
+            }
             return Decision::Pass;
         }
+        local.was_bypassed = false;
 
         let HookThreadLocal {
             filter,

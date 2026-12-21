@@ -76,14 +76,18 @@ impl ClickFilter {
         Self::default()
     }
 
-    /// Clear transient suppression and drag-lock state.
+    /// Clear all transient suppression, timestamp history, wheel direction,
+    /// and drag-lock state.
     ///
     /// Call this when pausing filtering or switching away from an active
-    /// session so no button or drag state can ever stay stuck.
+    /// session so stale timestamps can never trigger false suppressions on
+    /// resume and no button or drag state can ever stay stuck.
     pub fn reset_transient(&mut self) {
         for button in &mut self.buttons {
+            button.last_up_ms = None;
             button.suppress_next_up = false;
         }
+        self.wheels = [WheelState::default(); 2];
         self.drag.reset();
     }
 
@@ -167,6 +171,11 @@ impl ClickFilter {
                 );
             }
         }
+
+        // A passing ButtonDown must never inherit an orphaned suppress_next_up
+        // flag from a previous bounce whose Up was lost, or the real release
+        // would be swallowed and leave the button stuck down.
+        state.suppress_next_up = false;
 
         if button == MouseButton::Left && settings.is_drag_correction_enabled() {
             self.drag.begin_hold(time_ms, position);
@@ -641,6 +650,101 @@ mod tests {
         // Immediate Up must pass, not get stuck
         assert_eq!(
             filter.process(&up(MouseButton::Left, 1210), &settings).0,
+            Decision::Pass
+        );
+    }
+
+    #[test]
+    fn passing_down_clears_orphaned_suppress_next_up_preventing_stuck_button() {
+        let settings = Settings {
+            left_threshold_ms: Some(50),
+            ..Settings::default()
+        };
+        let mut filter = ClickFilter::new();
+
+        // Real click
+        assert_eq!(
+            filter.process(&down(MouseButton::Left, 1000), &settings).0,
+            Decision::Pass
+        );
+        assert_eq!(
+            filter.process(&up(MouseButton::Left, 1020), &settings).0,
+            Decision::Pass
+        );
+
+        // Bounced Down gets suppressed (arms suppress_next_up), but its Up is lost
+        assert_eq!(
+            filter.process(&down(MouseButton::Left, 1030), &settings).0,
+            Decision::Suppress
+        );
+
+        // Next legitimate click arrives after threshold -> passes
+        assert_eq!(
+            filter.process(&down(MouseButton::Left, 1100), &settings).0,
+            Decision::Pass
+        );
+
+        // Its real Up MUST pass (not be swallowed by the orphaned suppress_next_up)
+        assert_eq!(
+            filter.process(&up(MouseButton::Left, 1150), &settings).0,
+            Decision::Pass
+        );
+    }
+
+    #[test]
+    fn reset_transient_clears_timestamps_wheels_and_drag_on_pause_resume() {
+        let settings = Settings {
+            left_threshold_ms: Some(50),
+            wheel_threshold_ms: Some(100),
+            drag_start_ms: Some(100),
+            drag_release_ms: Some(150),
+            ..Settings::default()
+        };
+        let mut filter = ClickFilter::new();
+
+        // Click, scroll, and enter drag-lock
+        filter.process(&down(MouseButton::Left, 1000), &settings);
+        filter.process(
+            &HookEvent::Move {
+                position: Point { x: 40, y: 0 },
+                time_ms: 1150,
+            },
+            &settings,
+        );
+        filter.process(
+            &HookEvent::Wheel {
+                axis: Axis::Vertical,
+                delta: 120,
+                time_ms: 1160,
+            },
+            &settings,
+        );
+
+        // Pause -> reset_transient
+        filter.reset_transient();
+
+        // After resume: immediate Up passes (drag-lock cleared), immediate Down
+        // passes (stale last_up_ms cleared), immediate opposite wheel passes.
+        assert_eq!(
+            filter.process(&up(MouseButton::Left, 1170), &settings).0,
+            Decision::Pass
+        );
+        filter.reset_transient();
+        assert_eq!(
+            filter.process(&down(MouseButton::Left, 1180), &settings).0,
+            Decision::Pass
+        );
+        assert_eq!(
+            filter
+                .process(
+                    &HookEvent::Wheel {
+                        axis: Axis::Vertical,
+                        delta: -120,
+                        time_ms: 1185,
+                    },
+                    &settings,
+                )
+                .0,
             Decision::Pass
         );
     }

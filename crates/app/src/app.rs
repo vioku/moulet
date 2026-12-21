@@ -57,6 +57,12 @@ struct AppState {
 }
 
 impl AppState {
+    fn hook_is_healthy(&self) -> bool {
+        self.hook
+            .as_ref()
+            .is_some_and(|h| h.is_alive() && h.failure_message().is_none())
+    }
+
     fn status_text(&self) -> String {
         if self.no_hook {
             return "Disabled".to_owned();
@@ -66,6 +72,9 @@ impl AppState {
         };
         if handle.failure_message().is_some() {
             return "Error".to_owned();
+        }
+        if !handle.is_alive() {
+            return "Stopped".to_owned();
         }
         if self.paused {
             "Paused".to_owned()
@@ -83,6 +92,9 @@ impl AppState {
         };
         if let Some(failure) = handle.failure_message() {
             return format!("Hook failed: {failure}");
+        }
+        if !handle.is_alive() {
+            return "Hook stopped unexpectedly".to_owned();
         }
         if self.paused {
             "Filtering paused".to_owned()
@@ -303,7 +315,9 @@ fn open_or_focus_window(
             .set_size(LogicalSize::new(width, DEFAULT_HEIGHT));
 
         ui.set_app_version(env!("CARGO_PKG_VERSION").into());
-        ui.set_hook_available(st.hook.is_some());
+        let healthy = st.hook_is_healthy();
+        ui.set_hook_available(healthy);
+        tray.set_hook_failed(!st.no_hook && !healthy);
         ui.set_paused(st.paused);
         ui.set_hook_status(st.status_text().into());
         ui.set_footer_status(st.footer_status_text().into());
@@ -342,6 +356,7 @@ fn open_or_focus_window(
     let timer = Timer::default();
     timer.start(TimerMode::Repeated, Duration::from_millis(120), {
         let state = state.clone();
+        let tray = tray.clone();
         move || {
             let mut st = state.borrow_mut();
             let AppState {
@@ -365,11 +380,21 @@ fn open_or_focus_window(
                 active.window.set_last_active_device(dev.into());
             }
             if let Some(failure) = handle.failure_message() {
+                active.window.set_hook_available(false);
                 active.window.set_hook_status("Error".into());
                 active
                     .window
                     .set_footer_status(format!("Hook failed: {failure}").into());
+                tray.set_hook_failed(true);
+            } else if !handle.is_alive() {
+                active.window.set_hook_available(false);
+                active.window.set_hook_status("Stopped".into());
+                active
+                    .window
+                    .set_footer_status("Hook stopped unexpectedly".into());
+                tray.set_hook_failed(true);
             } else if !*no_hook {
+                active.window.set_hook_available(true);
                 active
                     .window
                     .set_hook_status(if *paused { "Paused" } else { "Active" }.into());
@@ -381,6 +406,7 @@ fn open_or_focus_window(
                     }
                     .into(),
                 );
+                tray.set_hook_failed(false);
             }
 
             handle.drain_reports(|report| {

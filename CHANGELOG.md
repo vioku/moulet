@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.2] - 2026-12-21
+
+### Fixed
+
+- Passing `ButtonDown` now clears any orphaned `suppress_next_up` flag so a
+  dropped bounce release can never swallow the next real `ButtonUp` and leave a
+  mouse button stuck down
+- Pausing/resuming or switching to a bypassed device now resets all transient
+  click/wheel timestamps and drag-lock state cleanly
+- Raw Input now registers Precision Touchpads (`0x0D/0x05`) alongside mice,
+  evicts disconnected devices on `WM_INPUT_DEVICE_CHANGE` (`GIDC_REMOVAL`), and
+  drains queued `WM_INPUT` messages ahead of `WH_MOUSE_LL` for accurate device
+  attribution
+- Hook thread liveness (`is_alive()`) is now tracked and surfaced in both the
+  settings window and tray tooltip (`Moulet (Hook stopped)`) if the hook stops
+  unexpectedly
+
+### Changed
+
+- Settings snapshots shared with the hook thread now use `Arc<Settings>` so the
+  hook callback refreshes settings without heap allocations inside the mutex
+
 ## [0.1.1] - 2026-12-20
 
 ### Fixed
@@ -41,6 +63,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dragging a slider no longer rewrites the config file on every pointer
   event: changes are pushed to the hook live and persisted debounced
 
-[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.1...HEAD
+[Unreleased]: https://github.com/vioku/moulet/compare/v0.1.2...HEAD
+[0.1.2]: https://github.com/vioku/moulet/releases/tag/v0.1.2
 [0.1.1]: https://github.com/vioku/moulet/releases/tag/v0.1.1
 [0.1.0]: https://github.com/vioku/moulet/releases/tag/v0.1.0
